@@ -14,6 +14,13 @@
 | 大檔案 | `python -m tests.stress_large_file` 以 4,294,979,641 位元組合成檔案經過控制器分析、輸出、讀回，SHA-256 相符。來源為稀疏檔，無影片解碼。 |
 | 資料保護 | 測試同名碰撞、位元組重複、私密標記傳遞、來源或副本遭修改、損毀 ZIP、路徑穿越、磁碟離線、空間用盡及 FAT32 限制。 |
 
+## Windows 啟動回歸測試
+
+舊版的全域 `chrome()` 函式覆蓋了 `window.chrome`，導致首次呼叫 `window.chrome.webview.postMessage` 失敗。已改用區域作用域，將介面初始化函式改名為 `renderShell`。在 Chromium 模擬 WebView2 傳訊路徑可重現舊版錯誤，並確認新版保留原始物件且只送出一次初始化要求。缺少桌面橋接、初始回應逾時與重試亦有測試。
+
+- `node tests/ui.cjs` 測試當前原始碼。可用 `UI_HTML` 指定打包後的 `app/index.html`。
+- `UI_WINE_APP=/path/to/LumaSort/app node tests/ui.cjs` 會啟動該目錄內的 Windows Python 處理程序，需 Wine 64 與對應 Linux 根目錄的 Z 槽。以此方式將修補包的 `index.html` 覆蓋到舊版的 `app` 後，已通過完整介面流程。這項測試仍透過 Chromium 模擬橋接與選檔，沒有直接啟動 Windows 11 的原生 WebView2 視窗。
+
 ## 十萬筆壓力測試
 
 兩項壓測在 Linux 同時執行。數值僅供說明測試條件，不代表實際可達的 Windows 效能。

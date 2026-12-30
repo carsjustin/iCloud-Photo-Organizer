@@ -9,17 +9,29 @@ window.receive = ({ id, result, error }) => {
   const job = requests.get(id);
   if (!job) return;
   requests.delete(id);
+  clearTimeout(job.timer);
   if (error) job.reject(Error(error));
   else job.resolve(result);
 };
 function rpc(cmd, params = {}) {
   return new Promise((resolve, reject) => {
     const id = ++seq;
-    requests.set(id, { resolve, reject });
-    window.nativeSend(key, JSON.stringify({ id, cmd, params })).catch((e) => {
+    const fail = (error) => {
+      const job = requests.get(id);
+      if (!job) return;
+      clearTimeout(job.timer);
       requests.delete(id);
-      reject(e);
-    });
+      reject(error);
+    };
+    // Only time out the startup handshake. Native pickers and long jobs can
+    // legitimately take longer, and we must never replay a write operation.
+    const timer = cmd === 'init' ? setTimeout(() => fail(Error('INIT_TIMEOUT')), 20000) : undefined;
+    requests.set(id, { resolve, reject, timer });
+    try {
+      window.nativeSend(key, JSON.stringify({ id, cmd, params })).catch(fail);
+    } catch (error) {
+      fail(error);
+    }
   });
 }
 const esc = (s) =>
@@ -151,7 +163,7 @@ function available(k) {
   if (k === 'settings') return state.phase === 'ready';
   return finished() && k !== 'settings';
 }
-function chrome() {
+function renderShell() {
   document.documentElement.lang = en ? 'en' : 'zh-Hant';
   function nav(...items) {
     return (
@@ -642,7 +654,7 @@ function failure(e) {
 function draw() {
   clearTimeout(timer);
   const g = ++generation;
-  chrome();
+  renderShell();
   if (page === 'gallery') {
     gallery(g).catch(failure);
     return;
@@ -713,6 +725,7 @@ function askReset() {
   );
 }
 async function act(a) {
+  if (a === 'retry') return start();
   if (a === 'close') {
     modal.close();
     return;
@@ -870,11 +883,28 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'F5' || (ev.ctrlKey && ev.key === 'r')) ev.preventDefault();
 });
 for (const name of ['dragover', 'drop']) document.addEventListener(name, (ev) => ev.preventDefault());
-rpc('init')
-  .then((initial) => {
+async function start() {
+  main.innerHTML =
+    '<section class="center" role="status"><h2>光序 LumaSort</h2><p>正在連線到本機程序… Connecting…</p></section>';
+  try {
+    if (typeof window.nativeSend !== 'function') throw Error('NO_DESKTOP_BRIDGE');
+    const initial = await rpc('init');
     en = initial.lang === 'en';
     exif = initial.exif;
     zones = initial.zones;
     update(initial);
-  })
-  .catch(failure);
+  } catch (error) {
+    const missing = error.message === 'NO_DESKTOP_BRIDGE';
+    main.innerHTML =
+      '<section class="center" role="alert"><h2>無法啟動光序</h2><p>' +
+      (missing
+        ? '請完整解壓縮後，執行 LumaSort.exe 開啟程式。<br>Extract the entire ZIP and open LumaSort.exe.'
+        : '未能完成初始化，請重試或重新開啟 LumaSort.exe。<br>Initialization failed. Retry or reopen LumaSort.exe.') +
+      '</p><p>' +
+      esc(error.message) +
+      '</p><div class="actions cta">' +
+      btn('retry', '重試 / Retry', 'primary') +
+      '</div></section>';
+  }
+}
+start();

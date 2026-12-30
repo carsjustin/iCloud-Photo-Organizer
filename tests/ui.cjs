@@ -1,4 +1,5 @@
-// Run with Node, Playwright and Chromium. Only the system pickers are substituted.
+// Run with Node, Playwright and Chromium. Model the WebView2 message transport
+// and system pickers. All library actions use the real local worker.
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path');
@@ -24,10 +25,19 @@ for i in range(33):
 (folder/'Photo Details.csv').write_text('\\n'.join(rows),encoding='utf8')`,
   input,
 ]);
+// UI_WINE_APP points at the extracted app directory for a Windows worker test.
+const win = process.env.UI_WINE_APP;
+const workerPath = (local) => (win ? 'Z:' + local : local);
 const worker = spawn(
-  py,
-  ['-u', '-c', 'import desktop,sys;desktop.appdata=lambda:desktop.Path(sys.argv[1]);desktop.serve()', root],
-  { stdio: ['pipe', 'pipe', 'inherit'] },
+  win ? 'wine64' : py,
+  [
+    ...(win ? ['python.exe', '-B', '-X', 'utf8'] : []),
+    '-u',
+    '-c',
+    'import desktop,sys;desktop.appdata=lambda:desktop.Path(sys.argv[1]);desktop.serve()',
+    workerPath(root),
+  ],
+  { cwd: win || process.cwd(), stdio: ['pipe', 'pipe', 'inherit'] },
 );
 let browser;
 (async () => {
@@ -36,7 +46,7 @@ let browser;
     args: ['--no-sandbox'],
   });
   const p = await browser.newPage({ viewport: { width: 1080, height: 710 } });
-  p.setDefaultTimeout(15000);
+  p.setDefaultTimeout(win ? 45000 : 15000);
   const errors = [];
   p.on('pageerror', (e) => {
     errors.push(e);
@@ -51,16 +61,44 @@ let browser;
   require('node:readline')
     .createInterface({ input: worker.stdout })
     .on('line', (line) => respond(JSON.parse(line)));
-  await p.exposeFunction('nativeSend', async (k, body) => {
+  // Keep the lookup of window.chrome.webview at call time, like go-webview2.
+  // A direct stub of nativeSend misses collisions with the host's globals.
+  let initializations = 0;
+  await p.exposeFunction('hostPost', async (message) => {
+    const {
+      method,
+      params: [secret, body],
+    } = JSON.parse(message);
+    assert.equal(method, 'nativeSend');
+    assert.equal(secret, '__SESSION_KEY__');
     const { id, cmd, params } = JSON.parse(body);
+    if (cmd === 'init') initializations++;
     if (cmd === 'pick')
       await respond({
         id,
-        result: params.title.includes('儲存') || params.title.includes('destination') ? out : input,
+        result: workerPath(
+          params.title.includes('儲存') || params.title.includes('destination') ? out : input,
+        ),
       });
     else worker.stdin.write(body + '\n');
   });
-  await p.setContent(execFileSync(py, ['build.py', '--html'], { encoding: 'utf8' }));
+  const file = process.env.UI_HTML || (win && path.join(win, 'index.html'));
+  const html = file
+    ? fs.readFileSync(file, 'utf8')
+    : execFileSync(py, ['build.py', '--html'], { encoding: 'utf8' });
+  await p.evaluate(() => {
+    window.originalChrome = window.chrome;
+    window.chrome.webview = { postMessage: window.hostPost };
+    window.external = { invoke: (s) => window.chrome.webview.postMessage(s) };
+    window.nativeSend = async (...params) =>
+      window.external.invoke(JSON.stringify({ method: 'nativeSend', params }));
+  });
+  await p.setContent(html);
+  assert.equal(
+    await p.evaluate(() => window.chrome === window.originalChrome),
+    true,
+    'The page replaced the WebView2 window.chrome object',
+  );
   const click = (action) =>
     p
       .locator('[data-act=' + action + ']')
@@ -70,6 +108,7 @@ let browser;
     if (process.env.SHOTS) await p.screenshot({ path: path.join(process.env.SHOTS, name + '.png') });
   }
   await p.waitForSelector('.hero');
+  assert.equal(initializations, 1);
   await shot('start');
   await p.selectOption('#language', 'en');
   await p.waitForSelector('text=Choose folder');
@@ -105,6 +144,29 @@ let browser;
   await click('reset');
   await click('confirmReset');
   await p.waitForSelector('.hero');
+  // A missing bridge or an unresponsive worker must not leave a blank window.
+  const recovery = await browser.newPage();
+  await recovery.clock.install();
+  await recovery.setContent(html);
+  const retry = recovery.locator('[data-act=retry]');
+  await retry.waitFor({ state: 'visible' });
+  assert.match(await recovery.locator('[role=alert]').innerText(), /NO_DESKTOP_BRIDGE/);
+  await recovery.evaluate(() => {
+    window.nativeSend = async () => {};
+  });
+  await retry.click();
+  await recovery.clock.fastForward(21000);
+  await retry.waitFor({ state: 'visible' });
+  assert.match(await recovery.locator('[role=alert]').innerText(), /INIT_TIMEOUT/);
+  await recovery.evaluate(() => {
+    window.nativeSend = async (_, payload) => {
+      const { id } = JSON.parse(payload);
+      window.receive({ id, result: { phase: 'welcome', lang: 'zh', zones: ['UTC'], exif: true } });
+    };
+  });
+  await retry.click();
+  await recovery.waitForSelector('.hero');
+  await recovery.close();
   assert.deepEqual(errors, []);
   console.log('UI smoke test passed');
 })()

@@ -8,9 +8,14 @@
 <style>__CSS__</style>
 </head>
 <body>
-<aside></aside><main></main>
+<aside></aside>
+<main><section class="center" role="status"><h2>光序 LumaSort</h2>
+<p>正在啟動… Starting…</p></section></main>
 <dialog></dialog>
 <template id="logo">__LOGO__</template>
 <template id="folderArt">__ART__</template>
-<script>__JS__</script>
+<!-- Keep UI declarations local. WebView2 owns window.chrome and window.external. -->
+<script>(() => {
+__JS__
+})();</script>
 </body></html>
