@@ -1,0 +1,44 @@
+<svg viewBox="0 0 360 260" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#497eff"/><stop offset=".47" stop-color="#9bdbff"/><stop offset="1" stop-color="#f7f7d7"/></linearGradient>
+ <linearGradient id="dusk" x2="0" y2="1"><stop stop-color="#9182e5"/><stop offset=".36" stop-color="#ffa59f"/><stop offset=".6" stop-color="#ffce92"/><stop offset="1" stop-color="#ba7785"/></linearGradient>
+ <linearGradient id="hills" x2=".2" y2="1"><stop stop-color="#b1eda1"/><stop offset="1" stop-color="#128e7a"/></linearGradient>
+ <linearGradient id="paper" x2="0" y2="1"><stop stop-color="#88d9ff"/><stop offset="1" stop-color="#2a94ff"/></linearGradient>
+ <linearGradient id="glass" x2=".25" y2="1"><stop stop-color="#92e1ff"/><stop offset=".52" stop-color="#56baff"/><stop offset="1" stop-color="#2494f7"/></linearGradient>
+ <linearGradient id="edge" x2="0" y2="1"><stop stop-color="#dbf8ff"/><stop offset="1" stop-color="#166fd9"/></linearGradient>
+ <filter id="shade" x="-40%" y="-40%" width="180%" height="200%"><feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#133c81" flood-opacity=".23"/></filter>
+ <filter id="blur" x="-50%" y="-100%" width="200%" height="300%"><feGaussianBlur stdDeviation="7"/></filter>
+ <clipPath id="crop"><rect width="138" height="115" rx="7"/></clipPath>
+ <path id="tree" d="M0 0l-5 12 3-1-6 10 5-1-7 12 9-2v5h2v-5l9 2-7-12 5 1-6-10 3 1Z"/>
+</defs>
+<ellipse cx="181" cy="231" rx="112" ry="7" filter="url(#blur)" fill="#1163c1" opacity=".23"/>
+<path filter="url(#shade)" d="M70 72Q55 72 56 87L65 213Q66 229 80 229H280Q295 229 296 213L305 105Q306 90 291 90H161Q154 90 148 83L143 78Q138 72 130 72Z" fill="url(#paper)" stroke="#40a9ef"/>
+<g transform="translate(170 36) rotate(13 69 65)" filter="url(#shade)">
+ <rect x="-7" y="-7" width="152" height="138" rx="13" fill="white"/>
+ <g clip-path="url(#crop)">
+ <rect width="138" height="115" fill="url(#dusk)"/>
+ <circle cx="97" cy="42" r="18" fill="#fff4c9"/>
+ <path fill="#de7f7e" d="M0 74L50 36 87 65 111 52 138 48V115H0Z"/>
+ <path fill="#9d6382" d="M0 80Q50 62 79 76L123 62 138 60V115H0Z"/>
+ <path fill="#654c88" d="M0 115L138 70V115Z"/>
+ </g>
+</g>
+<g transform="translate(82 31) rotate(-10 69 67)" filter="url(#shade)">
+ <rect x="-7" y="-7" width="152" height="138" rx="13" fill="white"/>
+ <g clip-path="url(#crop)">
+ <rect width="138" height="115" fill="url(#sky)"/>
+ <path d="M5 37Q10 33 15 34Q23 20 34 31Q44 29 49 37ZM92 22Q105 21 109 14Q115 10 123 17L138 20V22Z" fill="white" opacity=".78"/>
+ <path d="M0 80L28 47 44 57 73 23 97 51 115 36 138 65V115H0Z" fill="#4a86c9"/>
+ <path d="M42 60L73 23 76 48 70 42 63 51 59 46ZM97 51L115 36 124 48 116 44 113 48 109 45Z" fill="#ecf8ff"/>
+ <path d="M73 23L97 51 115 36 110 62 84 68 76 48Z" fill="#3662ae"/>
+ <path d="M0 68Q35 55 73 71Q103 48 138 54V115H0Z" fill="url(#hills)"/>
+ <path d="M0 74Q36 69 80 88L138 69V115H0Z" fill="#137773"/>
+ <g fill="#136475"><use href="#tree" x="9" y="42"/><use href="#tree" x="22" y="53"/><use href="#tree" x="124" y="52"/></g>
+ </g>
+</g>
+<path d="M63 104H143C153 104 154 118 167 118H296Q311 118 308 134L297 216Q295 230 281 230H79Q65 230 63 216L51 120Q49 104 63 104" fill="url(#glass)" stroke="url(#edge)" stroke-width="2" filter="url(#shade)"/>
+<path d="M53 117Q53 106 64 106H142C153 106 154 120 167 120H296Q308 120 307 132" fill="none" stroke="white" stroke-width="2" opacity=".55"/>
+<g fill="none" stroke="white" stroke-width="4.5" stroke-linejoin="round" opacity=".94">
+<path d="M165 191H199A14 14 0 0 0 201 163A21 21 0 0 0 161 166A13 13 0 0 0 165 191Z"/>
+</g>
+</svg>
