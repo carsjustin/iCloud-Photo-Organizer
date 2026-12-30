@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "description": "Native Windows WebView2 smoke test",
+  "dependencies": { "playwright-core": "1.60.0" }
+}

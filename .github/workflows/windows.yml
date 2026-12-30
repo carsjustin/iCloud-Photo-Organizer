@@ -1,0 +1,39 @@
+name: Windows builds and releases
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  commits:
+    if: github.event.deleted != true && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    outputs:
+      revisions: ${{ steps.list.outputs.revisions }}
+    steps:
+      - id: list
+        name: Select every pushed revision, or the requested branch tip
+        shell: bash
+        run: |
+          set -euo pipefail
+          revisions=$(jq -ce --arg head "$GITHUB_SHA" '
+            [(.commits // [])[].id, $head] | unique |
+            if all(.[]; test("^[a-f0-9]{40}$")) then . else error("Invalid SHA") end
+          ' "$GITHUB_EVENT_PATH")
+          echo "revisions=$revisions" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: commits
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        revision: ${{ fromJSON(needs.commits.outputs.revisions) }}
+    uses: ./.github/workflows/windows-revision.yml
+    with:
+      revision: ${{ matrix.revision }}

@@ -60,3 +60,16 @@ node tests/ui.cjs
 macOS 另有實驗性原始碼入口，需 Python 3.12、以上 Python 相依套件、ExifTool 及 `pywebview>=6`。執行 `python macos.py`，使用 WebKit。尚未在 macOS 驗證或提供簽章安裝包。
 
 介面參考 [Apple HIG 進度指示器](https://developer.apple.com/design/human-interface-guidelines/progress-indicators) 和 [側邊欄](https://developer.apple.com/design/human-interface-guidelines/sidebars)。程式採自製圖示與插圖。第三方授權位於發行包 Licenses、app/LICENSE.txt、app 下套件授權檔及 app/tools/exiftool_files。
+
+## Windows 自動測試與發布
+
+[GitHub Actions 執行紀錄](https://github.com/carsjustin/iCloud-Photo-Organizer/actions) · [下載 Releases](https://github.com/carsjustin/iCloud-Photo-Organizer/releases)
+
+推送分支時，`.github/workflows/windows.yml` 會列出 GitHub 推送事件中的各個提交及分支最新提交，依 SHA 去重，逐一執行 `windows-revision.yml`。本機尚未推送的提交不會觸發 GitHub Actions。分支刪除與標籤推送不會發布。每個版本分開驗收，某個版本失敗不會取消其他版本的測試。
+
+1. 在 GitHub 的 `windows-2025` x64 執行器上建立可攜 ZIP。在新的中文路徑解壓縮，以其中的 Windows Python 及相依套件副本執行單元測試。
+2. 啟動解壓出的 `LumaSort.exe`，用 Playwright 連接實際 WebView2。必須顯示繁體中文首頁，能切換英文、透過介面輸入測試資料夾路徑，並分析出一張合成照片。程式崩潰、空白視窗、傳訊失敗或逾時均會阻止該版本發布。測試不登入 iCloud。
+3. 測試通過後，獨立發布工作核對 SHA-256，直接發布已測試的 ZIP 與 `SHA256SUMS.txt`。開發分支使用 `preview-win-<短 SHA>` 預覽版，`main` 使用 `win-<短 SHA>` 正式版。相同類型、相同提交重跑不會覆蓋既有發布。需要 GitHub Actions 的 `contents: write` 權限，使用內建的 `GITHUB_TOKEN`。
+4. 若失敗，開啟 Actions 中該次執行的失敗步驟。暫時性錯誤可重跑，程式錯誤則修正後推送新提交。Windows Server 執行器無法涵蓋 Windows 11 實體裝置上的特定顯示、儲存與編解碼器問題。
+
+要在隔離的 Windows 測試環境重跑原生介面測試，先安裝 WebView2 Runtime 和 Node.js 24，於原始碼根目錄執行 `npm ci --prefix tests --ignore-scripts`，再執行 `node tests/windows-startup.cjs "C:\測試\LumaSort"`，最後一個參數指向解壓縮後含 EXE 的目錄。只有測試啟動的 WebView2 會開啟本機偵錯連線，正常執行不受影響。

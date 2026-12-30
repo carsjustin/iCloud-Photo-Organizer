@@ -1,10 +1,13 @@
 """Build the x64 portable app on Linux or Windows with Python 3.12+ and Go 1.24.5+."""
 
 import hashlib
+import http.client
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -14,10 +17,35 @@ CACHE = Path(os.environ.get("BUILD_CACHE", BASE / ".build")).absolute()
 DIST = BASE / "dist"
 PKG = DIST / "LumaSort"
 RUNTIME = PKG / "app"
+# Fetch exact CPython 3.12 x64 wheels independently of the host's pip or ABI.
 WHEELS = {
-    "pillow-13.0.0-cp312-cp312-win_amd64.whl": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b",
-    "pillow_heif-1.9.0-cp312-cp312-win_amd64.whl": "a5386db4c006163f8b8b1196de9ff0ee7665745cd2c4e195ae23b5b003513f5d",
-    "tzdata-2026.6-py2.py3-none-any.whl": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
+    "pillow-13.0.0-cp312-cp312-win_amd64.whl": (
+        "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b",
+        "ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b",
+    ),
+    "pillow_heif-1.9.0-cp312-cp312-win_amd64.whl": (
+        "a5386db4c006163f8b8b1196de9ff0ee7665745cd2c4e195ae23b5b003513f5d",
+        "29/2b/fbe5feca1819436ee8bba7ab5cc3418e391150ac730c00d4dc02fd3e49e6",
+    ),
+    "tzdata-2026.6-py2.py3-none-any.whl": (
+        "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
+        "0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1",
+    ),
+}
+ARCHIVES = {
+    "py.zip": (
+        "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+        "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+    ),
+    "exif.zip": (
+        "5f3fbd6803f8e5850aa7c998e3d482b7c3cd6bd2729d642cfa3d7fd85953bd09",
+        "https://exiftool.org/old_versions/exiftool-13.71_64.zip",
+        "https://downloads.sourceforge.net/project/exiftool/exiftool-13.71_64.zip",
+    ),
+    **{
+        name: (sha, f"https://files.pythonhosted.org/packages/{path}/{name}")
+        for name, (sha, path) in WHEELS.items()
+    },
 }
 
 
@@ -34,56 +62,42 @@ def page():
     )
 
 
-def unpack(name, sha, url=None, dest=RUNTIME):
-    src = CACHE / name
-    if not src.exists() and url:
-        urllib.request.urlretrieve(url, src)
-    if hashlib.sha256(src.read_bytes()).hexdigest() != sha:
-        raise ValueError(f"Checksum mismatch: {src}")
-    with zipfile.ZipFile(src) as z:
-        z.extractall(dest)
+def download():
+    CACHE.mkdir(exist_ok=True, parents=True)
+    for name, (sha, *urls) in ARCHIVES.items():
+        target = CACHE / name
+        if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == sha:
+            continue
+        for attempt in range(3):
+            url = urls[attempt % len(urls)]
+            with tempfile.TemporaryDirectory(dir=CACHE) as scratch:
+                part = Path(scratch) / name
+                try:
+                    with urllib.request.urlopen(url, timeout=60) as response, part.open("wb") as output:
+                        shutil.copyfileobj(response, output)
+                    if hashlib.sha256(part.read_bytes()).hexdigest() != sha:
+                        raise ValueError(f"Checksum mismatch for {name}")
+                except (OSError, ValueError, http.client.HTTPException) as exc:
+                    if attempt == 2:
+                        raise RuntimeError(f"Could not fetch verified {name} from {urls}") from exc
+                    print(f"Retrying {name} after {exc}", file=sys.stderr)
+                    time.sleep(1 + attempt)
+                    continue
+                part.replace(target)
+                break
 
 
 def bundle():
-    CACHE.mkdir(exist_ok=True, parents=True)
+    download()
     if PKG.exists():
         shutil.rmtree(PKG)
     RUNTIME.mkdir(parents=True)
-    unpack(
-        "py.zip",
-        "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
-        "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
-    )
-    if not all((CACHE / x).exists() for x in WHEELS):
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "download",
-                "--platform",
-                "win_amd64",
-                "--python-version",
-                "3.12",
-                "--only-binary=:all:",
-                "-d",
-                str(CACHE),
-                "Pillow==13.0.0",
-                "pillow-heif==1.9.0",
-                "tzdata==2026.6",
-            ],
-            check=True,
-        )
-    for name, digest in WHEELS.items():
-        unpack(name, digest)
+    for name in ARCHIVES:
+        with zipfile.ZipFile(CACHE / name) as z:
+            z.extractall(RUNTIME)
     for lib in RUNTIME.glob("*.data/platlib"):
         shutil.copytree(lib, RUNTIME, dirs_exist_ok=True)
         shutil.rmtree(lib)
-    unpack(
-        "exif.zip",
-        "5f3fbd6803f8e5850aa7c998e3d482b7c3cd6bd2729d642cfa3d7fd85953bd09",
-        "https://downloads.sourceforge.net/project/exiftool/exiftool-13.71_64.zip",
-    )
     tools = RUNTIME / "tools"
     (RUNTIME / "exiftool-13.71_64").rename(tools)
     (tools / "exiftool(-k).exe").rename(tools / "exiftool.exe")
@@ -119,7 +133,7 @@ def bundle():
     licenses = PKG / "Licenses"
     licenses.mkdir()
     modules = subprocess.check_output(
-        ["go", "list", "-m", "-f", "{{.Dir}}", "all"], cwd=win, env=env, text=True
+        ["go", "list", "-m", "-f", "{{.Dir}}", "all"], cwd=win, env=env, encoding="utf-8"
     )
     for line in modules.splitlines():
         path = Path(line)
@@ -128,8 +142,10 @@ def bundle():
         if line and (path / "LICENSE.md").is_file():
             shutil.copy(path / "LICENSE.md", licenses / (path.name + ".md"))
         if path.name.startswith("go-webview2"):
-            shutil.copy(path / "webviewloader/sdk/LICENSE.txt", licenses / "WebView2Loader.txt")
-    go = subprocess.check_output(["go", "env", "GOROOT"], text=True).strip()
+            sdk = path / "webviewloader/sdk"
+            shutil.copy(sdk / "LICENSE.txt", licenses / "WebView2Loader.txt")
+            shutil.copy(sdk / "x64/WebView2Loader.dll", PKG / "WebView2Loader.dll")
+    go = subprocess.check_output(["go", "env", "GOROOT"], encoding="utf-8").strip()
     shutil.copy(Path(go) / "LICENSE", licenses / "Go.txt")
     archive = Path(shutil.make_archive(str(DIST / "LumaSort-Windows-x64"), "zip", DIST, PKG.name))
     print(archive, archive.stat().st_size, hashlib.sha256(archive.read_bytes()).hexdigest())
@@ -137,6 +153,6 @@ def bundle():
 
 if __name__ == "__main__":
     if "--html" in sys.argv:
-        print(page())
+        sys.stdout.buffer.write(page().encode("utf-8"))
     else:
         bundle()

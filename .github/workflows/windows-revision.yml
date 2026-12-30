@@ -1,0 +1,147 @@
+name: Validate and publish one Windows revision
+
+on:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  validate:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: windows/go.sum
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check Windows launcher
+        working-directory: windows
+        run: go vet ./...
+      - name: Build portable candidate
+        run: python -X utf8 build.py
+      - name: Extract the exact ZIP and test the embedded Python runtime
+        shell: pwsh
+        run: |
+          $zip = Resolve-Path dist/LumaSort-Windows-x64.zip
+          $extract = Join-Path $env:RUNNER_TEMP 'Windows 測試'
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract
+          $app = Join-Path $extract 'LumaSort'
+          "CANDIDATE=$app" >> $env:GITHUB_ENV
+          $runtime = Join-Path $app 'app'
+          # Embedded Python limits imports to this directory. Test a separate
+          # copy to leave the original extracted tree untouched for startup.
+          $unit = Join-Path $env:RUNNER_TEMP 'unit'
+          Copy-Item -Recurse -LiteralPath $runtime -Destination $unit
+          Copy-Item -Recurse -LiteralPath tests -Destination $unit
+          Set-Location $unit
+          & .\python.exe -B -X utf8 -m unittest discover -s tests -t . -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check or install WebView2 Runtime
+        shell: pwsh
+        run: |
+          function Get-WebViewVersion {
+            $id = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+            foreach ($key in @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$id",
+                               "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$id")) {
+              $value = Get-ItemPropertyValue -Path $key -Name pv -ErrorAction SilentlyContinue
+              if ($value -and [version]$value -gt [version]'0.0.0.0') { return $value }
+            }
+          }
+          if (-not (Get-WebViewVersion)) {
+            $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $sig = Get-AuthenticodeSignature $installer
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation,') {
+              throw "Unverified WebView2 installer"
+            }
+            $proc = Start-Process $installer -ArgumentList '/silent','/install' -Wait -PassThru
+            if (-not (Get-WebViewVersion)) { throw "WebView2 unavailable after installer exit $($proc.ExitCode)" }
+          }
+          Write-Host "WebView2 $(Get-WebViewVersion)"
+      - name: Install locked test client
+        run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+      - name: Launch the shipped EXE and scan a sample using native WebView2
+        timeout-minutes: 4
+        run: node tests/windows-startup.cjs "$env:CANDIDATE"
+      - name: Compute checksum for the tested package
+        shell: pwsh
+        run: |
+          $file = 'LumaSort-Windows-x64.zip'
+          $hash = (Get-FileHash "dist/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Encoding ascii -NoNewline dist/SHA256SUMS.txt "$hash  $file`n"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-${{ inputs.revision }}
+          path: |
+            dist/LumaSort-Windows-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  release:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref_name == 'main' && 'stable' || 'preview' }}-${{ inputs.revision }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: windows-${{ inputs.revision }}
+          path: package
+      - name: Verify and publish the tested ZIP
+        working-directory: package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          file=LumaSort-Windows-x64.zip
+          [[ $(cat SHA256SUMS.txt) =~ ^[[:xdigit:]]{64}"  LumaSort-Windows-x64.zip"$ ]]
+          sha256sum --check --strict SHA256SUMS.txt
+          tag="win-${REVISION:0:12}"
+          flags=()
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            tag="preview-$tag"
+            flags+=(--prerelease --latest=false)
+          elif [[ "$REVISION" != "$GITHUB_SHA" ]]; then
+            flags+=(--latest=false)
+          fi
+          if gh release view "$tag" --json url --jq .url; then
+            echo "Already published $tag"
+            exit 0
+          fi
+          gh release create "$tag" "$file" SHA256SUMS.txt --target "$REVISION" \
+            --title "LumaSort Windows x64 · $tag" "${flags[@]}" \
+            --notes "Windows x64 可攜版。完整解壓縮後執行 LumaSort.exe。此版本未簽署程式碼。
+
+          通過 Windows 單元測試、原生 WebView2 啟動與範例圖庫掃描。
+
+          Commit $REVISION · [Actions run]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID)"
+          gh release view "$tag" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
