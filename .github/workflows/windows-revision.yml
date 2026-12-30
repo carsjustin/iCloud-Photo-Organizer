@@ -48,6 +48,15 @@ jobs:
           $unit = Join-Path $env:RUNNER_TEMP 'unit'
           Copy-Item -Recurse -LiteralPath $runtime -Destination $unit
           Copy-Item -Recurse -LiteralPath tests -Destination $unit
+          # Only the unit tests use FFmpeg. Neither the ZIP nor the startup
+          # test environment should gain an extra decoder.
+          $tools = Join-Path $env:RUNNER_TEMP 'test-tools'
+          python -m pip install --target $tools --only-binary=:all: --no-deps --require-hashes -r tests/windows-requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Path "$tools/imageio_ffmpeg/binaries/ffmpeg*.exe" -Destination "$tools/ffmpeg.exe"
+          $env:PATH = "$tools;$env:PATH"
+          & "$tools/ffmpeg.exe" -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Location $unit
           & .\python.exe -B -X utf8 -m unittest discover -s tests -t . -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -97,7 +106,7 @@ jobs:
         run: |
           $file = 'LumaSort-Windows-x64.zip'
           $hash = (Get-FileHash "dist/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -Encoding ascii -NoNewline dist/SHA256SUMS.txt "$hash  $file`n"
+          Set-Content -LiteralPath dist/SHA256SUMS.txt -Value "$hash  $file`n" -Encoding ascii -NoNewline
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-${{ inputs.revision }}

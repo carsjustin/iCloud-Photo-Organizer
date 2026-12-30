@@ -19,6 +19,7 @@
 舊版的全域 `chrome()` 函式覆蓋了 `window.chrome`，導致首次呼叫 `window.chrome.webview.postMessage` 失敗。已改用區域作用域，將介面初始化函式改名為 `renderShell`。在 Chromium 模擬 WebView2 傳訊路徑可重現舊版錯誤，並確認新版保留原始物件且只送出一次初始化要求。缺少桌面橋接、初始回應逾時與重試亦有測試。
 
 - `node tests/ui.cjs` 測試當前原始碼。可用 `UI_HTML` 指定打包後的 `app/index.html`。
+- [GitHub Actions 原生啟動測試紀錄](https://github.com/carsjustin/iCloud-Photo-Organizer/actions/runs/52742798398/job/163240044474) 的「Launch the shipped EXE」步驟在 Windows Server 2025 實際執行解壓後的 `LumaSort.exe --startup-test`。已通過繁中首頁、切換英文、手動輸入中文路徑及透過 WebView2 和背景程序掃描一張測試照片。該次執行在後續寫入校驗檔時中止。最新完整驗證及發布結果可查看 [Actions](https://github.com/carsjustin/iCloud-Photo-Organizer/actions)。
 - `UI_WINE_APP=/path/to/LumaSort/app node tests/ui.cjs` 會啟動該目錄內的 Windows Python 處理程序，需 Wine 64 與對應 Linux 根目錄的 Z 槽。以此方式將修補包的 `index.html` 覆蓋到舊版的 `app` 後，已通過完整介面流程。這項測試仍透過 Chromium 模擬橋接與選檔，沒有直接啟動 Windows 11 的原生 WebView2 視窗。
 
 ## 十萬筆壓力測試
