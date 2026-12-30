@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,12 +33,16 @@ func alert(message string) {
 
 func main() {
 	runtime.LockOSThread()
-	if err := run(); err != nil {
+	test := len(os.Args) == 2 && os.Args[1] == "--startup-test"
+	if err := run(test); err != nil {
+		if test {
+			log.Fatal(err)
+		}
 		alert(err.Error())
 	}
 }
 
-func run() error {
+func run(test bool) error {
 	name, _ := windows.UTF16PtrFromString("Local\\LumaSort.Desktop")
 	mutex, err := windows.CreateMutex(nil, false, name)
 	if err != nil {
@@ -55,6 +60,17 @@ func run() error {
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
+		return err
+	}
+	if test {
+		cache, err = os.MkdirTemp("", "LumaSort-test-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(cache)
+		log.Println("Starting WebView2 in isolated profile")
+	}
+	if err = os.MkdirAll(filepath.Join(cache, "LumaSort", "WebView2"), 0700); err != nil {
 		return err
 	}
 	key := make([]byte, 24)
@@ -80,6 +96,11 @@ func run() error {
 	cmd := exec.Command(filepath.Join(root, "python.exe"), "-B", "-X", "utf8", "-u", "desktop.py")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), fmt.Sprintf("LUMASORT_HWND=%d", uintptr(w.Window())))
+	if test {
+		log.Println("Starting embedded worker")
+		cmd.Stderr = os.Stderr
+		cmd.Env = append(cmd.Env, "LOCALAPPDATA="+cache)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -122,12 +143,21 @@ func run() error {
 			return
 		default:
 			w.Dispatch(func() {
+				if test {
+					log.Println("Worker stopped")
+					w.Terminate()
+					return
+				}
 				alert("無法連線到本機處理程序，請重新解壓縮程式。\nThe local worker stopped. Extract the entire ZIP and try again.")
 				w.Terminate()
 			})
 		}
 	}()
-	w.SetHtml(strings.Replace(string(html), "__SESSION_KEY__", token, 1))
+	document := strings.Replace(string(html), "__SESSION_KEY__", token, 1)
+	if test {
+		return startupTest(w, cache, document)
+	}
+	w.SetHtml(document)
 	w.Run()
 	return nil
 }

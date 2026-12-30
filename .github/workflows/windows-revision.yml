@@ -29,10 +29,6 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-          package-manager-cache: false
       - name: Check Windows launcher
         working-directory: windows
         run: go vet ./...
@@ -77,11 +73,25 @@ jobs:
             if (-not (Get-WebViewVersion)) { throw "WebView2 unavailable after installer exit $($proc.ExitCode)" }
           }
           Write-Host "WebView2 $(Get-WebViewVersion)"
-      - name: Install locked test client
-        run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
       - name: Launch the shipped EXE and scan a sample using native WebView2
         timeout-minutes: 4
-        run: node tests/windows-startup.cjs "$env:CANDIDATE"
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'startup.log'
+          $exe = Join-Path $env:CANDIDATE 'LumaSort.exe'
+          $process = Start-Process -FilePath $exe -ArgumentList '--startup-test' -PassThru -RedirectStandardError $log
+          try {
+            if (-not $process.WaitForExit(120000)) {
+              Stop-Process -Id $process.Id -Force
+              throw 'Native startup timed out'
+            }
+            if ($process.ExitCode -ne 0) { throw "Native startup failed ($($process.ExitCode))" }
+            if (-not (Select-String -Quiet -SimpleMatch 'WebView2: passed' -Path $log)) {
+              throw 'Missing successful startup confirmation'
+            }
+          } finally {
+            Get-Content -Path $log
+          }
       - name: Compute checksum for the tested package
         shell: pwsh
         run: |
